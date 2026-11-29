@@ -2,8 +2,11 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/listing_values.dart';
+import '../models/market_pickup.dart';
 import '../services/market_firestore.dart';
 import '../widgets/market_live_builder.dart';
+import '../widgets/market_maps_button.dart';
+import '../widgets/sri_lanka_map.dart';
 import 'market_request_dialog.dart';
 
 class MarketFarmerScreen extends StatefulWidget {
@@ -11,12 +14,10 @@ class MarketFarmerScreen extends StatefulWidget {
     super.key,
     required this.market,
     required this.sellerUid,
-    required this.pickupLabel,
   });
 
   final MarketFirestore market;
   final String sellerUid;
-  final String Function(String?) pickupLabel;
 
   @override
   State<MarketFarmerScreen> createState() => _MarketFarmerScreenState();
@@ -79,11 +80,7 @@ class _MarketFarmerScreenState extends State<MarketFarmerScreen> {
               style: Theme.of(context).textTheme.headlineSmall,
             ),
             if (farm.isNotEmpty) Text(farm),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.location_on_outlined),
-              title: Text(widget.pickupLabel(data['placeId'] as String?)),
-            ),
+            _pickupDetails(data),
             if (introduction.isNotEmpty) Text(introduction),
             const SizedBox(height: 24),
             Text(
@@ -137,5 +134,47 @@ class _MarketFarmerScreenState extends State<MarketFarmerScreen> {
         );
       },
     ),
+  );
+
+  Widget _pickupDetails(Map<String, dynamic> profile) {
+    final custom = readMarketPickup(profile, labelField: 'pickupLabel');
+    if (custom != null) return _pickupTile(custom);
+    final placeId = profile['placeId'];
+    if (placeId is! String) return _pickupTile(null);
+    return MarketLiveBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      key: ValueKey(placeId),
+      firebaseUid: widget.market.firebaseUid,
+      stream: () => widget.market.places.doc(placeId).snapshots(),
+      builder: (context, snapshot) => _pickupTile(
+        readMarketPickup(snapshot.data?.data(), labelField: 'name'),
+      ),
+    );
+  }
+
+  Widget _pickupTile(MarketPickup? pickup) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.location_on_outlined),
+        title: Text(pickup?.label ?? 'Pickup area unavailable'),
+      ),
+      if (pickup != null) ...[
+        if (withinSriLankaMap(pickup.location))
+          SizedBox(
+            height: 160,
+            child: SriLankaMap(
+              pins: [
+                MarketMapPin(
+                  latitude: pickup.location.latitude,
+                  longitude: pickup.location.longitude,
+                  label: pickup.label,
+                ),
+              ],
+            ),
+          ),
+        MarketMapsButton(location: pickup.location),
+      ],
+    ],
   );
 }

@@ -234,15 +234,31 @@ service cloud.firestore {
     match /market_profiles/{sellerUid} {
       function validPublishedProfile(data) {
         let fields = ['displayName', 'farmName', 'introduction', 'placeId',
-                      'districtId', 'status', 'updatedAt'];
+                      'districtId', 'pickupLabel', 'location', 'status', 'updatedAt'];
         return data.keys().hasOnly(fields) &&
           isValidString(data.displayName) && data.displayName.size() <= 80 &&
           data.get('farmName', '') is string && data.get('farmName', '').size() <= 80 &&
           data.introduction is string && data.introduction.size() <= 400 &&
-          isValidString(data.placeId) && data.placeId.size() <= 120 &&
-          data.placeId.matches('^[^/]+$') && isValidString(data.districtId) &&
+          isValidString(data.districtId) &&
           data.status == 'published' && data.updatedAt == request.time &&
-          validMarketPlace(data.placeId, data.districtId);
+          ((data.keys().hasAll(['placeId']) &&
+            !data.keys().hasAny(['pickupLabel', 'location']) &&
+            isValidString(data.placeId) && data.placeId.size() <= 120 &&
+            data.placeId.matches('^[^/]+$') && validMarketPlace(data.placeId, data.districtId)) ||
+           (!data.keys().hasAny(['placeId']) && validSellerPickup(data)));
+      }
+
+      function validSellerPickup(data) {
+        return data.districtId in [
+          'Ampara', 'Anuradhapura', 'Badulla', 'Batticaloa', 'Colombo', 'Galle',
+          'Gampaha', 'Hambantota', 'Jaffna', 'Kalutara', 'Kandy', 'Kegalle',
+          'Kilinochchi', 'Kurunegala', 'Mannar', 'Matale', 'Matara', 'Monaragala',
+          'Mullaitivu', 'Nuwara Eliya', 'Polonnaruwa', 'Puttalam', 'Ratnapura',
+          'Trincomalee', 'Vavuniya'
+        ] && isValidString(data.pickupLabel) && data.pickupLabel.size() <= 100 &&
+          data.location is latlng &&
+          data.location.latitude() >= 5.78 && data.location.latitude() <= 9.98 &&
+          data.location.longitude() >= 79.35 && data.location.longitude() <= 82.12;
       }
 
       function validMarketPlace(placeId, districtId) {

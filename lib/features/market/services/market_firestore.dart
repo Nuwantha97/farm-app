@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../models/listing_values.dart';
+import '../models/market_pickup.dart';
 
 /// Shared Market queries. Create this with the UID of the active local account.
 class MarketFirestore {
@@ -26,16 +27,24 @@ class MarketFirestore {
     required String displayName,
     required String farmName,
     required String introduction,
-    required String placeId,
     required String districtId,
+    String? placeId,
+    MarketPickup? pickup,
   }) {
+    if ((placeId == null) == (pickup == null)) {
+      throw ArgumentError('Choose exactly one pickup point.');
+    }
     final document = profile(firebaseUid);
     return _db.runTransaction<void>((transaction) async {
       transaction.set(document, {
         'displayName': displayName,
         'farmName': farmName,
         'introduction': introduction,
-        'placeId': placeId,
+        'placeId': ?placeId,
+        if (pickup != null) ...{
+          'pickupLabel': pickup.label,
+          'location': pickup.location,
+        },
         'districtId': districtId,
         'status': 'published',
         'updatedAt': FieldValue.serverTimestamp(),
@@ -98,11 +107,33 @@ class MarketFirestore {
     }
   }
 
-  Query<Map<String, dynamic>> publishedProfiles(String districtId) => _db
-      .collection('market_profiles')
-      .where('districtId', isEqualTo: districtId)
-      .where('status', isEqualTo: 'published')
-      .orderBy('updatedAt', descending: true);
+  Query<Map<String, dynamic>> publishedProfiles(String? districtId) {
+    final published = _db
+        .collection('market_profiles')
+        .where('status', isEqualTo: 'published');
+    final scoped = districtId == null
+        ? published
+        : published.where('districtId', isEqualTo: districtId);
+    return scoped.orderBy(FieldPath.documentId);
+  }
+
+  Future<Map<String, int>> districtFarmerCounts(
+    Iterable<String> districts,
+  ) async {
+    final names = districts.toList();
+    final counts = <String, int>{};
+    const concurrency = 5;
+    for (var start = 0; start < names.length; start += concurrency) {
+      final batch = await Future.wait(
+        names.skip(start).take(concurrency).map((district) async {
+          final result = await publishedProfiles(district).count().get();
+          return MapEntry(district, result.count ?? 0);
+        }),
+      );
+      counts.addEntries(batch);
+    }
+    return counts;
+  }
 
   Query<Map<String, dynamic>> activeListings(String sellerUid) =>
       profile(sellerUid)

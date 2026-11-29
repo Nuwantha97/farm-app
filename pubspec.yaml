@@ -52,6 +52,8 @@ dependencies:
   uuid: ^4.6.0
   marquee: ^2.3.0
   http: ^1.6.0
+  geolocator: ^14.0.1
+  url_launcher: ^6.3.3
 
 dev_dependencies:
   flutter_test:

@@ -54,7 +54,9 @@ test('sellers can publish and hide only their own validated profiles', async () 
     writes: [{
       update: {
         name: `projects/${project}/databases/(default)/documents${path}`,
-        fields: Object.fromEntries(Object.entries(data).map(([key, value]) => [key, { stringValue: value }])),
+        fields: Object.fromEntries(Object.entries(data).map(([key, value]) => [
+          key, typeof value === 'object' ? value : { stringValue: value },
+        ])),
       },
       ...(mask && { updateMask: { fieldPaths: mask } }),
       updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
@@ -86,6 +88,43 @@ test('sellers can publish and hide only their own validated profiles', async () 
     assert.ok(profiles.every((fields) => fields.placeId.stringValue === 'fixture'));
   }
   await districtSellers(['Fixture farm', 'Second farm']);
+  const published = {
+    from: [{ collectionId: 'market_profiles' }],
+    where: { fieldFilter: {
+      field: { fieldPath: 'status' }, op: 'EQUAL', value: { stringValue: 'published' },
+    } },
+    orderBy: [{ field: { fieldPath: '__name__' }, direction: 'ASCENDING' }],
+  };
+  const discovery = async (suffix, body, token = buyer.idToken) => {
+    const response = await fetch(`${endpoint}:${suffix}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+    });
+    assert.equal(response.status, 200, await response.clone().text());
+    return response.json();
+  };
+  const publicNames = async (query) => (await discovery('runQuery', { structuredQuery: query }))
+    .flatMap((row) => row.document ? [row.document.name] : []);
+  const [pageOne] = await publicNames({ ...published, limit: 1 });
+  const [pageTwo] = await publicNames({
+    ...published, limit: 1,
+    startAt: { values: [{ referenceValue: pageOne }], before: false },
+  });
+  assert.ok(pageOne && pageTwo && pageOne < pageTwo, 'Pages use a stable document ID cursor.');
+  const districtQuery = (district) => ({ ...published, where: { compositeFilter: {
+    op: 'AND', filters: [published.where, { fieldFilter: {
+      field: { fieldPath: 'districtId' }, op: 'EQUAL', value: { stringValue: district },
+    } }],
+  } } });
+  const countFarmers = async (district) => {
+    const result = await discovery('runAggregationQuery', { structuredAggregationQuery: {
+      structuredQuery: districtQuery(district), aggregations: [{ count: {}, alias: 'farmers' }],
+    } });
+    return Number(result.find((row) => row.result).result.aggregateFields.farmers.integerValue);
+  };
+  assert.equal(await countFarmers('Matale'), 2);
+  assert.equal(await countFarmers('Jaffna'), 0);
   const offer = {
     produceName: 'Tomatoes', unit: 'kg', pricePerUnitCents: 30000,
     availableQuantity: 20000, minimumQuantity: 500, pickupWindow: 'Saturday 8–10 AM',
@@ -153,6 +192,7 @@ test('sellers can publish and hide only their own validated profiles', async () 
   await writeProfile(403, seller.idToken, { status: 'hidden', displayName: 'Edited while hiding' }, ['status', 'displayName']);
   await writeProfile(200, seller.idToken, { status: 'hidden' }, ['status']);
   await districtSellers(['Second farm']);
+  assert.equal(await countFarmers('Matale'), 1);
   await request(403, profile, buyer.idToken);
   await request(403, listing, buyer.idToken);
   await request(200, listing, seller.idToken);
@@ -272,4 +312,46 @@ test('sellers can publish and hide only their own validated profiles', async () 
   ]);
   await commit(200, buyer.idToken, [change(closingBuyer, 'cancelled')]);
   await writeProfile(403, buyer.idToken, profileFields, null, `/market_profiles/${buyer.localId}`);
+  const customPath = `/market_profiles/${other.localId}`;
+  const custom = {
+    displayName: 'Seller with a pin', introduction: '', districtId: 'Jaffna',
+    pickupLabel: 'Public market entrance', status: 'published',
+    location: { geoPointValue: { latitude: 9.66, longitude: 80.01 } },
+  };
+  await writeProfile(403, buyer.idToken, custom, null, customPath);
+  await writeProfile(403, other.idToken, { ...custom, placeId: 'fixture' }, null, customPath);
+  await writeProfile(403, other.idToken, { ...custom, districtId: 'Unknown district' }, null, customPath);
+  await writeProfile(403, other.idToken, { ...custom, location: { geoPointValue: { latitude: 19, longitude: 80 } } }, null, customPath);
+  await writeProfile(403, other.idToken, { ...custom, pickupLabel: '' }, null, customPath);
+  await writeProfile(200, other.idToken, custom, null, customPath);
+  const publishedPin = await fetch(`${endpoint}${customPath}`, {
+    headers: { Authorization: `Bearer ${buyer.idToken}` },
+  });
+  assert.equal(publishedPin.status, 200);
+  assert.deepEqual((await publishedPin.json()).fields.location.geoPointValue, { latitude: 9.66, longitude: 80.01 });
+  await writeProfile(200, other.idToken, { status: 'hidden' }, ['status'], customPath);
+  await request(403, customPath, buyer.idToken);
+
+  const bulkProfiles = Array.from({ length: 53 }, (_, index) => ({
+    update: {
+      name: documentName(`/market_profiles/badulla-paging-${String(index).padStart(2, '0')}`),
+      fields: {
+        status: { stringValue: index === 52 ? 'hidden' : 'published' },
+        districtId: { stringValue: 'Badulla' },
+      },
+    },
+  }));
+  await commit(200, 'owner', bulkProfiles);
+  const badulla = districtQuery('Badulla');
+  const firstPage = await publicNames({ ...badulla, limit: 25 });
+  const afterPage = (page) => ({
+    ...badulla,
+    limit: 25,
+    startAt: { values: [{ referenceValue: page.at(-1) }], before: false },
+  });
+  const middlePage = await publicNames(afterPage(firstPage));
+  const finalPage = await publicNames(afterPage(middlePage));
+  assert.deepEqual([firstPage.length, middlePage.length, finalPage.length], [25, 25, 2]);
+  assert.equal(new Set([...firstPage, ...middlePage, ...finalPage]).size, 52);
+  assert.equal(await countFarmers('Badulla'), 52);
 });

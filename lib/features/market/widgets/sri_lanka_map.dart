@@ -4,26 +4,33 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../models/market_pickup.dart';
+
 class MarketMapPin {
   const MarketMapPin({
     required this.latitude,
     required this.longitude,
     required this.label,
-    required this.count,
-    required this.onTap,
+    this.count = 1,
+    this.onTap,
   });
 
   final double latitude;
   final double longitude;
   final String label;
   final int count;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 }
 
 class SriLankaMap extends StatefulWidget {
-  const SriLankaMap({super.key, required this.pins});
+  const SriLankaMap({
+    super.key,
+    required this.pins,
+    this.showDistrictCounts = false,
+  });
 
   final List<MarketMapPin> pins;
+  final bool showDistrictCounts;
 
   @override
   State<SriLankaMap> createState() => _SriLankaMapState();
@@ -32,7 +39,8 @@ class SriLankaMap extends StatefulWidget {
 class _SriLankaMapState extends State<SriLankaMap> {
   final _transform = TransformationController();
   // Longitude and latitude bounds include the offshore islands.
-  static const _west = 79.35, _east = 82.12, _south = 5.78, _north = 9.98;
+  static const _west = sriLankaWest, _east = sriLankaEast;
+  static const _south = sriLankaSouth, _north = sriLankaNorth;
   static final _outline = rootBundle
       .loadString('assets/maps/sri_lanka.json')
       .then(
@@ -118,7 +126,9 @@ class _SriLankaMapState extends State<SriLankaMap> {
                     bottom: 6,
                     child: IgnorePointer(
                       child: Text(
-                        'Natural Earth',
+                        widget.showDistrictCounts
+                            ? 'Natural Earth · GeoNames'
+                            : 'Natural Earth',
                         style: Theme.of(context).textTheme.labelSmall,
                       ),
                     ),
@@ -139,17 +149,31 @@ class _SriLankaMapState extends State<SriLankaMap> {
       valueListenable: _transform,
       builder: (context, matrix, child) =>
           Transform.scale(scale: 1 / matrix.getMaxScaleOnAxis(), child: child),
-      child: IconButton.filled(
-        tooltip:
-            '${pin.label} · ${pin.count} ${pin.count == 1 ? 'farmer' : 'farmers'}',
-        onPressed: pin.onTap,
-        icon: pin.count == 1
-            ? const Icon(Icons.location_on_outlined)
-            : Text(
-                '${pin.count}',
-                style: const TextStyle(fontWeight: FontWeight.bold),
+      child: pin.onTap == null
+          ? Semantics(
+              label: pin.label,
+              child: const SizedBox(
+                width: 48,
+                height: 48,
+                child: Center(
+                  child: CircleAvatar(child: Icon(Icons.location_on)),
+                ),
               ),
-      ),
+            )
+          : IconButton.filled(
+              tooltip:
+                  '${pin.label} · ${pin.count} ${pin.count == 1 ? 'farmer' : 'farmers'}',
+              onPressed: pin.onTap,
+              icon: pin.count == 1 && !widget.showDistrictCounts
+                  ? const Icon(Icons.location_on_outlined)
+                  : FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        '${pin.count}',
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+            ),
     ),
   );
 }

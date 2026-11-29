@@ -102,7 +102,7 @@ firebase emulators:exec --project demo-farm-reset --only auth,firestore "node --
 
 Firebase Authentication handles registration and first sign-in on a device. On later sign-ins, the app can verify the password against its local salted hash while offline. Hive keeps the hash, salt, and Firebase UID in `users`, and the `settings` box lets the app restore the session when it restarts. [Auth service](lib/features/auth/services/auth_service.dart)
 
-`SyncService` stores cloud documents under `users/{firebaseUid}`, where `firebaseUid` is the Firebase Authentication account ID. Firestore stores dates as `Timestamp` values and uses its document IDs in collection paths. [Sync service](lib/core/services/sync_service.dart)
+`SyncService` stores private farm documents under `users/{firebaseUid}`, where `firebaseUid` is the Firebase Authentication account ID. Firestore stores dates as `Timestamp` values and uses its document IDs in collection paths. [Sync service](lib/core/services/sync_service.dart)
 
 ```text
 users/{firebaseUid}
@@ -110,32 +110,46 @@ users/{firebaseUid}
 │   └── expenses/{expenseDocumentId}
 ├── common_expenses/{expenseDocumentId}
 ├── crop_history/{legacyHistoryId}
+├── sales/{saleId}
+├── operations/farm_reset
 └── history/archive
     ├── crops_history/{cropId}
     │   └── expenses_history/{expenseId}
     └── common_expenses_history/{expenseId}
 ```
 
-Sale amounts and estimated consumption values live on crop documents. Crop and expense snapshots sync under `history/archive`. The app still reads the legacy `crop_history` collection and copies those snapshots into the new structure during sync. Original crop expenses remain linked to their source crop and are excluded from current lists once it is archived. For common expenses, Firestore writes the archive copy and deletes the current document in one batch. [Sync service](lib/core/services/sync_service.dart)
+Sale amounts and estimated consumption values live on crop documents. Farm reset also removes older documents under `sales` and records its status and generation in `operations/farm_reset`. Crop and expense snapshots sync under `history/archive`, which also stores the Clear History cutoff when used. The app still reads legacy `crop_history` snapshots and copies them into the current archive during sync. Original crop expenses remain linked to their source crop and are excluded from current lists once it is archived. For common expenses, Firestore writes the archive copy and deletes the current document in one batch. [Sync service](lib/core/services/sync_service.dart) · [Farm reset service](lib/core/services/farm_reset_service.dart)
 
 ### Market storage
 
 Market uses Firebase Auth UIDs and its own Firestore collections. Hive stores unpublished edits in the encrypted `market_drafts` box. Each draft is keyed by the Firebase UID, draft type, and draft ID. Farm History and Reset Farm Data operate on private farm records. Account deletion clears local market drafts along with the rest of the local account data.
 
+```text
+market_places/{placeId}
+market_profiles/{sellerUid}
+└── listings/{listingId}
+    └── operations/stock
+market_orders/{orderId}
+```
+
 | Firestore path | Record fields |
 |---|---|
 | `market_places/{placeId}` | `districtId`, `name`, and `location` (Firestore GeoPoint for a Sri Lankan town or public pickup point) |
-| `market_profiles/{sellerUid}` | `displayName`, optional `farmName`, `introduction`, `placeId`, `districtId`, `status` (`published` or `hidden`), and `updatedAt` |
+| `market_profiles/{sellerUid}` | `displayName`, optional `farmName`, `introduction`, `districtId`, `status` (`published` or `hidden`), and `updatedAt`. A named pickup stores `placeId`. A seller-selected pickup stores `pickupLabel` and a Firestore GeoPoint in `location`. |
 | `market_profiles/{sellerUid}/listings/{listingId}` | `produceName`, `unit`, `pricePerUnitCents`, `availableQuantity`, `minimumQuantity`, `pickupWindow`, and `status` (`active` or `paused`). Reservation transactions also maintain `reservedQuantity` and link each update to its order in a private `operations/stock` document. |
 | `market_orders/{orderId}` | `buyerUid`, `sellerUid`, `listingId`, `produceName`, `unit`, `pricePerUnitCents`, `quantity`, `totalCents`, `status`, `createdAt`, `updatedAt`, and optional private `pickupInstructions` |
 
 Money is stored in LKR cents. Quantities use grams for kg listings and whole counts for pieces and bunches. Use Firestore timestamps for record times. Order statuses are `requested`, `accepted`, `declined`, `cancelled`, and `completed`.
 
-Use **Market → My Shop** to save an unpublished draft, preview the public pickup point, and publish or hide your seller profile. Publish and hide require connectivity. Signed-in Market users can read published profiles and their active listings. Orders are visible only to their buyer and seller.
+Use **Market → My Shop** to choose a **Named place** or **Use current location** at a public meeting point. Current location asks for device permission on demand. The seller selects a district and enters a public label. **Preview my shop** shows the point and can open it in Google Maps. Publishing shares the fixed point with signed-in Market users. Publish and hide require connectivity. Orders are visible only to their buyer and seller.
 
-For onboarding, deploy the updated Firestore rules and indexes. In the Firebase console, add approved Sri Lankan pickup points to `market_places`. Use a stable document ID, a consistent district name as `districtId`, the public place label as `name`, and its coordinates as a GeoPoint in `location`. Pick public places suitable for collection. Market uses these records for both the district and pickup selectors. [Market queries](lib/features/market/services/market_firestore.dart) · [Firestore rules](firestore.rules)
+A named pickup retains the existing Firestore format, such as `placeId: "dambulla"` and `districtId: "Matale"`. A current-location pickup uses the selected `districtId`, a `pickupLabel` such as `"Main market entrance"`, and `location: GeoPoint(latitude, longitude)`. Rules require one pickup format per profile and check seller-selected coordinates against the Sri Lanka map bounds. The seller chooses the district manually.
 
-In **Market → Explore**, choose a district to browse published farmers. The map groups farmers by pickup point, and the list shows the same district’s results. The bundled Sri Lanka coastline comes from Natural Earth. The outline, pan, and zoom work without a tile provider. Farmer profiles and listings come from Firestore. [Natural Earth boundary data](https://github.com/nvkelso/natural-earth-vector/blob/v5.1.2/geojson/ne_50m_admin_0_countries.geojson)
+Hive profile drafts store named pickups by `placeId`. Current-location drafts store `pickupMode: "current"`, `pickupLabel`, and numeric `latitude` and `longitude` values alongside the district and profile fields. Drafts stay on the device until the seller publishes.
+
+To add named places, create documents in `market_places` with a stable document ID, `districtId`, `name`, and a GeoPoint in `location`. Explore includes all 25 districts, including districts with seller-selected pins and no named pickup points. Deploy the updated rules before publishing a seller-selected location. [Market queries](lib/features/market/services/market_firestore.dart) · [Firestore rules](firestore.rules)
+
+**Market → Explore** starts with all districts. The map uses Firestore count queries and shows one badge per district with published farmers. A badge opens that district’s list. The list keeps its first 25 profiles live and fetches later pages as you scroll. Use **Refresh farmers** for fresh district counts or to reload the list. Each farmer profile shows the pickup pin and an **Open in Google Maps** link. The bundled map uses a Natural Earth coastline and GeoNames district reference points under CC BY 4.0. [Natural Earth boundary data](https://github.com/nvkelso/natural-earth-vector/blob/v5.1.2/geojson/ne_50m_admin_0_countries.geojson) · [GeoNames data](https://www.geonames.org/export/)
 
 In **Market → My Shop → Produce listings**, add or edit offers, save drafts on the device, and pause or resume offers. Publishing and resuming require an online connection and a published shop. If you start from a current crop, only its name is copied into the form. These offers are managed separately from private crop sales and Finance. Deploy the updated Firestore rules to enable listing writes.
 

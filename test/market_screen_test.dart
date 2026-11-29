@@ -158,7 +158,9 @@ void main() {
           value: auth,
           child: Provider<String?>.value(
             value: firebaseUid,
-            child: const MaterialApp(home: MarketScreen()),
+            child: const MaterialApp(
+              home: MarketVisibility(visible: false, child: MarketScreen()),
+            ),
           ),
         ),
       );
@@ -175,7 +177,7 @@ void main() {
 
     await showMarket('firebase-a');
     expect(
-      find.widgetWithText(OutlinedButton, 'Choose district').hitTestable(),
+      find.widgetWithText(OutlinedButton, 'All districts').hitTestable(),
       findsOneWidget,
     );
     expect(find.text('My Shop'), findsOneWidget);
@@ -186,7 +188,7 @@ void main() {
     expect(find.text('Sign in to use Market'), findsOneWidget);
     await showMarket('firebase-a');
     expect(
-      find.widgetWithText(OutlinedButton, 'Choose district').hitTestable(),
+      find.widgetWithText(OutlinedButton, 'All districts').hitTestable(),
       findsOneWidget,
     );
   });
